@@ -1,0 +1,4 @@
+aiogram
+APScheduler
+aiosqlite
+python-dotenv
