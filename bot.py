@@ -5,6 +5,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.types import ErrorEvent
 
 from config import load_config
+from db import init_db
 from handlers import router
 
 LOG_FORMAT = "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
@@ -25,6 +26,9 @@ async def main() -> None:
 
     logger = logging.getLogger(__name__)
     logger.info("bot starting")
+
+    await init_db(config.db_path)
+    logger.info("database initialized")
 
     bot = Bot(token=config.bot_token)
     dispatcher = Dispatcher()
