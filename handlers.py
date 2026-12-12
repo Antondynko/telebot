@@ -10,12 +10,24 @@ from aiogram.types import CallbackQuery, Message
 
 from db import create_user, get_user, save_entry
 from keyboards import (
+    CAUSE_OTHER,
+    CAUSES,
+    CAUSES_DONE,
     CUSTOM_TZ_CALLBACK,
     DETAILS_START,
+    DURATIONS,
     FINISH_REPORT,
+    LOCATIONS,
+    PAIN_NO,
+    PAIN_YES,
     SURVEY_NO,
     SURVEY_YES,
+    causes_keyboard,
+    comment_keyboard,
     details_keyboard,
+    duration_keyboard,
+    location_keyboard,
+    painkiller_keyboard,
     timezone_keyboard,
 )
 
@@ -40,13 +52,32 @@ WELCOME_BACK = (
 
 RECORDED_DAY = "Записал. Хорошего дня!"
 RECORDED_EVENING = "Записал. Хорошего вечера!"
-DETAILS_PLACEHOLDER = "Скоро добавим подробности"
 EVENING_HOUR = 18
+
+PAINKILLER_ASK = "Принимали обезболивающее?"
+DURATION_ASK = "Как долго болит?"
+LOCATION_ASK = "В какой части болит?"
+CAUSES_ASK = "Предполагаемые причины:"
+CAUSES_OTHER_ASK = "Напишите причину:"
+COMMENT_ASK = "Комментарий (можно пропустить):"
 
 
 class Registration(StatesGroup):
     waiting_timezone = State()
     waiting_custom_timezone = State()
+
+
+class Details(StatesGroup):
+    painkiller = State()
+    duration = State()
+    location = State()
+    causes = State()
+    causes_other = State()
+    comment = State()
+
+
+_DURATION_BY_CALLBACK = {callback: value for _, callback, value in DURATIONS}
+_LOCATION_BY_CALLBACK = {callback: value for _, callback, value in LOCATIONS}
 
 
 def _is_valid_timezone(name: str) -> bool:
@@ -129,16 +160,144 @@ async def handle_survey_yes(callback: CallbackQuery) -> None:
 
 
 @router.callback_query(F.data == FINISH_REPORT)
-async def handle_finish_report(callback: CallbackQuery) -> None:
+async def handle_finish_report(callback: CallbackQuery, state: FSMContext) -> None:
     user = await get_user(callback.from_user.id)
     if user is None:
         await callback.answer()
         return
+    current_state = await state.get_state()
+    if current_state is not None:
+        logger.info(
+            "details finished user=%s step=%s",
+            callback.from_user.id,
+            current_state.split(":")[-1],
+        )
+    await state.clear()
     await callback.message.answer(_daytime_greeting(user["timezone"]))
     await callback.answer()
 
 
+async def _save_details(user_id: int, timezone: str, **fields) -> None:
+    await save_entry(user_id, today_local(timezone), had_headache=1, **fields)
+
+
+def _toggle_causes(selected: list[str], label: str) -> list[str]:
+    if label in selected:
+        return [cause for cause in selected if cause != label]
+    return selected + [label]
+
+
 @router.callback_query(F.data == DETAILS_START)
-async def handle_details_start(callback: CallbackQuery) -> None:
-    await callback.message.answer(DETAILS_PLACEHOLDER)
+async def handle_details_start(callback: CallbackQuery, state: FSMContext) -> None:
+    user = await get_user(callback.from_user.id)
+    if user is None:
+        await callback.answer()
+        return
+    await state.set_state(Details.painkiller)
+    await callback.message.answer(PAINKILLER_ASK, reply_markup=painkiller_keyboard())
     await callback.answer()
+
+
+@router.callback_query(Details.painkiller, F.data.in_({PAIN_YES, PAIN_NO}))
+async def handle_painkiller(callback: CallbackQuery, state: FSMContext) -> None:
+    user = await get_user(callback.from_user.id)
+    if user is None:
+        await callback.answer()
+        return
+    value = 1 if callback.data == PAIN_YES else 0
+    await _save_details(callback.from_user.id, user["timezone"], painkiller=value)
+    await state.set_state(Details.duration)
+    await callback.message.answer(DURATION_ASK, reply_markup=duration_keyboard())
+    await callback.answer()
+
+
+@router.callback_query(Details.duration, F.data.in_(_DURATION_BY_CALLBACK))
+async def handle_duration(callback: CallbackQuery, state: FSMContext) -> None:
+    user = await get_user(callback.from_user.id)
+    if user is None:
+        await callback.answer()
+        return
+    await _save_details(
+        callback.from_user.id,
+        user["timezone"],
+        duration=_DURATION_BY_CALLBACK[callback.data],
+    )
+    await state.set_state(Details.location)
+    await callback.message.answer(LOCATION_ASK, reply_markup=location_keyboard())
+    await callback.answer()
+
+
+@router.callback_query(Details.location, F.data.in_(_LOCATION_BY_CALLBACK))
+async def handle_location(callback: CallbackQuery, state: FSMContext) -> None:
+    user = await get_user(callback.from_user.id)
+    if user is None:
+        await callback.answer()
+        return
+    await _save_details(
+        callback.from_user.id,
+        user["timezone"],
+        location=_LOCATION_BY_CALLBACK[callback.data],
+    )
+    await state.set_state(Details.causes)
+    await callback.message.answer(CAUSES_ASK, reply_markup=causes_keyboard([]))
+    await callback.answer()
+
+
+@router.callback_query(Details.causes, F.data.startswith("cause:"))
+async def handle_cause_toggle(callback: CallbackQuery, state: FSMContext) -> None:
+    index = int(callback.data.split(":", 1)[1])
+    label = CAUSES[index]
+    data = await state.get_data()
+    selected = _toggle_causes(list(data.get("causes", [])), label)
+    await state.update_data(causes=selected)
+    await callback.message.edit_reply_markup(
+        reply_markup=causes_keyboard(selected)
+    )
+    await callback.answer()
+
+
+@router.callback_query(Details.causes, F.data == CAUSE_OTHER)
+async def handle_cause_other(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.set_state(Details.causes_other)
+    await callback.message.answer(CAUSES_OTHER_ASK)
+    await callback.answer()
+
+
+@router.message(Details.causes_other)
+async def handle_causes_other_input(message: Message, state: FSMContext) -> None:
+    text = message.text.strip()
+    if not text:
+        await message.answer(CAUSES_OTHER_ASK)
+        return
+    data = await state.get_data()
+    selected = list(data.get("causes", [])) + [text]
+    await state.update_data(causes=selected)
+    await state.set_state(Details.causes)
+    await message.answer(CAUSES_ASK, reply_markup=causes_keyboard(selected))
+
+
+@router.callback_query(Details.causes, F.data == CAUSES_DONE)
+async def handle_causes_done(callback: CallbackQuery, state: FSMContext) -> None:
+    user = await get_user(callback.from_user.id)
+    if user is None:
+        await callback.answer()
+        return
+    data = await state.get_data()
+    selected = list(data.get("causes", []))
+    await _save_details(callback.from_user.id, user["timezone"], causes=selected)
+    await state.set_state(Details.comment)
+    await callback.message.answer(COMMENT_ASK, reply_markup=comment_keyboard())
+    await callback.answer()
+
+
+@router.message(Details.comment)
+async def handle_comment(message: Message, state: FSMContext) -> None:
+    user = await get_user(message.from_user.id)
+    if user is None:
+        await state.clear()
+        return
+    await _save_details(
+        message.from_user.id, user["timezone"], comment=message.text
+    )
+    await state.clear()
+    await message.answer(_daytime_greeting(user["timezone"]))

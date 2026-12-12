@@ -41,3 +41,92 @@ def details_keyboard() -> InlineKeyboardMarkup:
     builder.button(text="Указать подробности", callback_data=DETAILS_START)
     builder.adjust(1)
     return builder.as_markup()
+
+
+PAIN_YES = "pain_yes"
+PAIN_NO = "pain_no"
+
+DURATIONS = [
+    ("Долго", "duration_long", "long"),
+    ("Только что начала", "duration_just_started", "just_started"),
+    ("С недавнего времени", "duration_recent", "recent"),
+]
+
+LOCATIONS = [
+    ("Слева", "location_left", "left"),
+    ("Справа", "location_right", "right"),
+    ("Затылок", "location_back", "back"),
+    ("За лбом", "location_forehead", "forehead"),
+    ("Вся голова", "location_whole", "whole"),
+    ("За левым глазом", "location_left_eye", "left_eye"),
+    ("За правым глазом", "location_right_eye", "right_eye"),
+]
+
+CAUSES = [
+    "Стресс / эмоциональное напряжение",
+    "Недосып / плохой сон",
+    "Переутомление",
+    "Голод / пропуск приёма пищи",
+    "Обезвоживание",
+    "Погода / перемена атмосферного давления",
+    "Гормональные изменения (менструация)",
+    "Громкий шум",
+    "Алкоголь",
+    "Болезнь (простуда и т.п.)",
+    "Физическое напряжение / нагрузка",
+]
+
+CAUSE_OTHER = "cause_other"
+CAUSES_DONE = "causes_done"
+CAUSE_UNCHECKED = "⬜"
+CAUSE_CHECKED = "✅"
+
+
+def _finish_button(builder: InlineKeyboardBuilder) -> None:
+    builder.button(text="Закончить отчёт", callback_data=FINISH_REPORT)
+
+
+def painkiller_keyboard() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.button(text="Да", callback_data=PAIN_YES)
+    builder.button(text="Нет", callback_data=PAIN_NO)
+    _finish_button(builder)
+    builder.adjust(2, 1)
+    return builder.as_markup()
+
+
+def duration_keyboard() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    for label, callback in DURATIONS:
+        builder.button(text=label, callback_data=callback)
+    _finish_button(builder)
+    builder.adjust(1, 1, 1, 1)
+    return builder.as_markup()
+
+
+def location_keyboard() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    for label, callback in LOCATIONS:
+        builder.button(text=label, callback_data=callback)
+    _finish_button(builder)
+    builder.adjust(1, 1, 1, 1, 1, 1, 1, 1)
+    return builder.as_markup()
+
+
+def causes_keyboard(selected: list[str]) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    for index, label in enumerate(CAUSES):
+        mark = CAUSE_CHECKED if label in selected else CAUSE_UNCHECKED
+        builder.button(text=f"{mark} {label}", callback_data=f"cause:{index}")
+    builder.button(text="Другое", callback_data=CAUSE_OTHER)
+    builder.button(text="Готово", callback_data=CAUSES_DONE)
+    _finish_button(builder)
+    builder.adjust(1)
+    return builder.as_markup()
+
+
+def comment_keyboard() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    _finish_button(builder)
+    builder.adjust(1)
+    return builder.as_markup()

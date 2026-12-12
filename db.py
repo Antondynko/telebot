@@ -101,10 +101,35 @@ async def save_entry(
     causes = details.get("causes")
     if causes is not None:
         causes = json.dumps(causes, ensure_ascii=False)
-    painkiller = details.get("painkiller")
-    duration = details.get("duration")
-    location = details.get("location")
-    comment = details.get("comment")
+
+    columns = ["painkiller", "duration", "location", "causes", "comment"]
+    values = {
+        "painkiller": details.get("painkiller"),
+        "duration": details.get("duration"),
+        "location": details.get("location"),
+        "causes": causes,
+        "comment": details.get("comment"),
+    }
+
+    # Обновляем только переданные поля, чтобы не затирать уже записанные шаги.
+    update_rows = ["had_headache = excluded.had_headache"]
+    update_rows.extend(
+        f"{column} = excluded.{column}"
+        for column in columns
+        if values[column] is not None
+    )
+
+    insert_values = (
+        user_id,
+        date,
+        had_headache,
+        values["painkiller"],
+        values["duration"],
+        values["location"],
+        values["causes"],
+        values["comment"],
+        _now_iso(),
+    )
 
     async with aiosqlite.connect(_DB_PATH) as db:
         await db.execute(
@@ -112,23 +137,8 @@ async def save_entry(
             "(user_id, date, had_headache, painkiller, duration, location, causes, comment, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(user_id, date) DO UPDATE SET "
-            "had_headache = excluded.had_headache, "
-            "painkiller = excluded.painkiller, "
-            "duration = excluded.duration, "
-            "location = excluded.location, "
-            "causes = excluded.causes, "
-            "comment = excluded.comment",
-            (
-                user_id,
-                date,
-                had_headache,
-                painkiller,
-                duration,
-                location,
-                causes,
-                comment,
-                _now_iso(),
-            ),
+            + ", ".join(update_rows),
+            insert_values,
         )
         await db.commit()
 
