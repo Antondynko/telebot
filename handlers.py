@@ -3,12 +3,12 @@ from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from aiogram import F, Router
-from aiogram.filters import CommandStart
+from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
-from db import create_user, get_user, save_entry
+from db import create_user, get_entry, get_entries_with_headache, get_user, save_entry
 from keyboards import (
     CAUSE_OTHER,
     CAUSES,
@@ -20,6 +20,8 @@ from keyboards import (
     LOCATIONS,
     PAIN_NO,
     PAIN_YES,
+    REPORT_CSV_CALLBACK,
+    REPORT_DATE_PREFIX,
     SURVEY_NO,
     SURVEY_YES,
     causes_keyboard,
@@ -28,8 +30,10 @@ from keyboards import (
     duration_keyboard,
     location_keyboard,
     painkiller_keyboard,
+    report_dates_keyboard,
     timezone_keyboard,
 )
+from reports import build_csv, format_entry_details
 
 router = Router()
 
@@ -301,3 +305,43 @@ async def handle_comment(message: Message, state: FSMContext) -> None:
     )
     await state.clear()
     await message.answer(_daytime_greeting(user["timezone"]))
+
+
+REPORT_EMPTY = "Пока нет записей о головной боли."
+REPORT_LIST_TITLE = "Даты, когда болела голова:"
+REPORT_NOT_FOUND = "Запись за этот день не найдена."
+CSV_FILENAME = "headache_report.csv"
+
+
+@router.message(Command("report"))
+async def handle_report(message: Message) -> None:
+    entries = await get_entries_with_headache(message.from_user.id)
+    if not entries:
+        await message.answer(REPORT_EMPTY)
+        return
+    dates = [entry["date"] for entry in entries]
+    await message.answer(
+        REPORT_LIST_TITLE, reply_markup=report_dates_keyboard(dates)
+    )
+
+
+@router.callback_query(F.data.startswith(REPORT_DATE_PREFIX))
+async def handle_report_date(callback: CallbackQuery) -> None:
+    date = callback.data.split(":", 1)[1]
+    entry = await get_entry(callback.from_user.id, date)
+    if entry is None:
+        await callback.message.answer(REPORT_NOT_FOUND)
+    else:
+        await callback.message.answer(format_entry_details(entry))
+    await callback.answer()
+
+
+@router.callback_query(F.data == REPORT_CSV_CALLBACK)
+async def handle_report_csv(callback: CallbackQuery) -> None:
+    entries = await get_entries_with_headache(callback.from_user.id)
+    csv_bytes = build_csv(entries)
+    await callback.message.answer_document(
+        BufferedInputFile(csv_bytes, filename=CSV_FILENAME)
+    )
+    logger.info("report csv user=%s rows=%s", callback.from_user.id, len(entries))
+    await callback.answer()

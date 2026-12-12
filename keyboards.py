@@ -17,6 +17,9 @@ SURVEY_NO = "survey_no"
 FINISH_REPORT = "details_finish"
 DETAILS_START = "details_start"
 
+REPORT_DATE_PREFIX = "report_date:"
+REPORT_CSV_CALLBACK = "report_csv"
+
 
 def timezone_keyboard() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
@@ -128,5 +131,16 @@ def causes_keyboard(selected: list[str]) -> InlineKeyboardMarkup:
 def comment_keyboard() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     _finish_button(builder)
+    builder.adjust(1)
+    return builder.as_markup()
+
+
+def report_dates_keyboard(dates: list[str]) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    for date in dates:
+        builder.button(
+            text=date, callback_data=f"{REPORT_DATE_PREFIX}{date}"
+        )
+    builder.button(text="📎 Скачать CSV", callback_data=REPORT_CSV_CALLBACK)
     builder.adjust(1)
     return builder.as_markup()
