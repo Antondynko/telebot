@@ -21,7 +21,7 @@ async def send_survey(bot, user_id: int) -> None:
     logger.info("survey sent user=%s", user_id)
 
 
-def schedule_user(scheduler: AsyncIOScheduler, bot, user: dict) -> None:
+def reschedule_user(scheduler: AsyncIOScheduler, bot, user: dict) -> None:
     hour, minute = map(int, user["survey_time"].split(":"))
     timezone = ZoneInfo(user["timezone"])
     scheduler.add_job(
@@ -37,7 +37,7 @@ async def restore_jobs(scheduler: AsyncIOScheduler, bot) -> None:
     users = await get_all_users()
     for user in users:
         try:
-            schedule_user(scheduler, bot, user)
+            reschedule_user(scheduler, bot, user)
         except (ZoneInfoNotFoundError, ValueError) as exc:
             logger.warning("user=%s bad timezone '%s': %s",
                            user["user_id"], user["timezone"], exc)

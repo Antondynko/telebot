@@ -39,6 +39,7 @@ async def main() -> None:
 
     scheduler = AsyncIOScheduler()
     await restore_jobs(scheduler, bot)
+    dispatcher["scheduler"] = scheduler
     scheduler.start()
 
     await dispatcher.start_polling(bot)

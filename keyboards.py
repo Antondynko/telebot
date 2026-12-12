@@ -20,6 +20,11 @@ DETAILS_START = "details_start"
 REPORT_DATE_PREFIX = "report_date:"
 REPORT_CSV_CALLBACK = "report_csv"
 
+SETTINGS_TIME_CALLBACK = "settings_time"
+SETTINGS_TZ_CALLBACK = "settings_tz"
+SETTINGS_CANCEL_CALLBACK = "settings_cancel"
+SETTINGS_TZ_CUSTOM_CALLBACK = "settings_tz_custom"
+
 
 def timezone_keyboard() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
@@ -142,5 +147,25 @@ def report_dates_keyboard(dates: list[str]) -> InlineKeyboardMarkup:
             text=date, callback_data=f"{REPORT_DATE_PREFIX}{date}"
         )
     builder.button(text="📎 Скачать CSV", callback_data=REPORT_CSV_CALLBACK)
+    builder.adjust(1)
+    return builder.as_markup()
+
+
+def settings_keyboard() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.button(text="Изменить время", callback_data=SETTINGS_TIME_CALLBACK)
+    builder.button(text="Изменить пояс", callback_data=SETTINGS_TZ_CALLBACK)
+    builder.button(text="Отмена", callback_data=SETTINGS_CANCEL_CALLBACK)
+    builder.adjust(1)
+    return builder.as_markup()
+
+
+def settings_timezone_keyboard() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    for tz in POPULAR_TIMEZONES:
+        builder.button(text=tz, callback_data=f"stz:{tz}")
+    builder.button(
+        text="Ввести свой пояс", callback_data=SETTINGS_TZ_CUSTOM_CALLBACK
+    )
     builder.adjust(1)
     return builder.as_markup()

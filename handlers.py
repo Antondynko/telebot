@@ -2,13 +2,21 @@ import logging
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from aiogram import F, Router
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
-from db import create_user, get_entry, get_entries_with_headache, get_user, save_entry
+from db import (
+    create_user,
+    get_entry,
+    get_entries_with_headache,
+    get_user,
+    save_entry,
+    update_user_settings,
+)
 from keyboards import (
     CAUSE_OTHER,
     CAUSES,
@@ -22,6 +30,10 @@ from keyboards import (
     PAIN_YES,
     REPORT_CSV_CALLBACK,
     REPORT_DATE_PREFIX,
+    SETTINGS_CANCEL_CALLBACK,
+    SETTINGS_TIME_CALLBACK,
+    SETTINGS_TZ_CALLBACK,
+    SETTINGS_TZ_CUSTOM_CALLBACK,
     SURVEY_NO,
     SURVEY_YES,
     causes_keyboard,
@@ -31,9 +43,12 @@ from keyboards import (
     location_keyboard,
     painkiller_keyboard,
     report_dates_keyboard,
+    settings_keyboard,
+    settings_timezone_keyboard,
     timezone_keyboard,
 )
 from reports import build_csv, format_entry_details
+from scheduler import reschedule_user
 
 router = Router()
 
@@ -78,6 +93,20 @@ class Details(StatesGroup):
     causes = State()
     causes_other = State()
     comment = State()
+
+
+class Settings(StatesGroup):
+    waiting_time = State()
+    waiting_timezone = State()
+    waiting_timezone_custom = State()
+
+
+SETTINGS_MENU = "Текущие настройки: время опроса — {time}, часовой пояс — {tz}"
+SETTINGS_TIME_ASK = "Введите время опроса в формате ЧЧ:ММ (например, 21:00):"
+SETTINGS_TIME_INVALID = "Неверный формат, введите ЧЧ:ММ (например, 21:00)"
+SETTINGS_TIME_UPDATED = "Время обновлено: {time}"
+SETTINGS_TZ_UPDATED = "Часовой пояс обновлён: {tz}"
+SETTINGS_CANCELED = "Настройки не изменены."
 
 
 _DURATION_BY_CALLBACK = {callback: value for _, callback, value in DURATIONS}
@@ -344,4 +373,135 @@ async def handle_report_csv(callback: CallbackQuery) -> None:
         BufferedInputFile(csv_bytes, filename=CSV_FILENAME)
     )
     logger.info("report csv user=%s rows=%s", callback.from_user.id, len(entries))
+    await callback.answer()
+
+
+NOT_REGISTERED = "Сначала зарегистрируйтесь: /start"
+
+
+def _parse_survey_time(text: str | None) -> str | None:
+    value = (text or "").strip()
+    if not value:
+        return None
+    try:
+        datetime.strptime(value, "%H:%M")
+    except ValueError:
+        return None
+    return value
+
+
+async def _reschedule_after_update(
+    user_id: int, scheduler: AsyncIOScheduler, bot: Bot
+) -> None:
+    user = await get_user(user_id)
+    reschedule_user(scheduler, bot, user)
+
+
+@router.message(Command("settings"))
+async def handle_settings(message: Message) -> None:
+    user = await get_user(message.from_user.id)
+    if user is None:
+        await message.answer(NOT_REGISTERED)
+        return
+    await message.answer(
+        SETTINGS_MENU.format(time=user["survey_time"], tz=user["timezone"]),
+        reply_markup=settings_keyboard(),
+    )
+
+
+@router.callback_query(F.data == SETTINGS_TIME_CALLBACK)
+async def handle_settings_time_start(
+    callback: CallbackQuery, state: FSMContext
+) -> None:
+    user = await get_user(callback.from_user.id)
+    if user is None:
+        await callback.answer()
+        return
+    await state.set_state(Settings.waiting_time)
+    await callback.message.answer(SETTINGS_TIME_ASK)
+    await callback.answer()
+
+
+@router.message(Settings.waiting_time)
+async def handle_settings_time_input(
+    message: Message, state: FSMContext, scheduler: AsyncIOScheduler, bot: Bot
+) -> None:
+    value = _parse_survey_time(message.text)
+    if value is None:
+        logger.warning(
+            "settings invalid time user=%s value='%s'",
+            message.from_user.id,
+            message.text,
+        )
+        await message.answer(SETTINGS_TIME_INVALID)
+        return
+    await update_user_settings(message.from_user.id, survey_time=value)
+    await _reschedule_after_update(message.from_user.id, scheduler, bot)
+    await state.clear()
+    await message.answer(SETTINGS_TIME_UPDATED.format(time=value))
+
+
+@router.callback_query(F.data == SETTINGS_TZ_CALLBACK)
+async def handle_settings_tz_start(
+    callback: CallbackQuery, state: FSMContext
+) -> None:
+    user = await get_user(callback.from_user.id)
+    if user is None:
+        await callback.answer()
+        return
+    await state.set_state(Settings.waiting_timezone)
+    await callback.message.answer(
+        TZ_PROMPT, reply_markup=settings_timezone_keyboard()
+    )
+    await callback.answer()
+
+
+@router.callback_query(Settings.waiting_timezone, F.data.startswith("stz:"))
+async def handle_settings_tz_choice(
+    callback: CallbackQuery, state: FSMContext, scheduler: AsyncIOScheduler, bot: Bot
+) -> None:
+    timezone = callback.data.split(":", 1)[1]
+    await update_user_settings(callback.from_user.id, timezone=timezone)
+    await _reschedule_after_update(callback.from_user.id, scheduler, bot)
+    await state.clear()
+    await callback.message.answer(SETTINGS_TZ_UPDATED.format(tz=timezone))
+    await callback.answer()
+
+
+@router.callback_query(
+    Settings.waiting_timezone, F.data == SETTINGS_TZ_CUSTOM_CALLBACK
+)
+async def handle_settings_tz_custom_start(
+    callback: CallbackQuery, state: FSMContext
+) -> None:
+    await state.set_state(Settings.waiting_timezone_custom)
+    await callback.message.answer(TZ_CUSTOM_PROMPT)
+    await callback.answer()
+
+
+@router.message(Settings.waiting_timezone_custom)
+async def handle_settings_tz_custom_input(
+    message: Message, state: FSMContext, scheduler: AsyncIOScheduler, bot: Bot
+) -> None:
+    timezone = (message.text or "").strip()
+    if not _is_valid_timezone(timezone):
+        logger.warning(
+            "settings invalid timezone user=%s value='%s'",
+            message.from_user.id,
+            timezone,
+        )
+        await message.answer(TZ_INVALID)
+        return
+    await update_user_settings(message.from_user.id, timezone=timezone)
+    await _reschedule_after_update(message.from_user.id, scheduler, bot)
+    await state.clear()
+    await message.answer(SETTINGS_TZ_UPDATED.format(tz=timezone))
+
+
+@router.callback_query(F.data == SETTINGS_CANCEL_CALLBACK)
+async def handle_settings_cancel(
+    callback: CallbackQuery, state: FSMContext
+) -> None:
+    await state.clear()
+    await callback.message.answer(SETTINGS_CANCELED)
     await callback.answer()
