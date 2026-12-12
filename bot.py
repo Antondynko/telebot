@@ -3,10 +3,12 @@ import logging
 
 from aiogram import Bot, Dispatcher
 from aiogram.types import ErrorEvent
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from config import load_config
 from db import init_db
 from handlers import router
+from scheduler import restore_jobs
 
 LOG_FORMAT = "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
 
@@ -35,7 +37,12 @@ async def main() -> None:
     dispatcher.include_router(router)
     dispatcher.errors.register(handle_error)
 
+    scheduler = AsyncIOScheduler()
+    await restore_jobs(scheduler, bot)
+    scheduler.start()
+
     await dispatcher.start_polling(bot)
+    scheduler.shutdown(wait=False)
     logger.info("bot stopped")
 
 
